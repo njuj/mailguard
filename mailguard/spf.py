@@ -25,6 +25,10 @@ HARD_LIMIT = 10
 VOID_LIMIT = 2
 MX_LIMIT = 10
 MAX_DEPTH = 12  # defends against deliberately deep or cyclic include chains
+# Receivers stop at 11; counting on shows how far over a record is. Past this, terms are read but not looked up,
+# so a record that fans out (includes of includes, thousands of a: terms) costs at most this many lookups.
+MAX_LOOKUPS = 30
+MAX_NAME = 253
 
 _MODIFIER = re.compile(r"^([a-z][a-z0-9_.-]*)=(.*)$", re.I)
 _CIDR = re.compile(r"^(.*?)(?:/(\d+))?(?://(\d+))?$")
@@ -44,11 +48,15 @@ def expand(spec: str, domain: str) -> str | None:
         parts = re.split("[" + re.escape(m.group(4) or ".") + "]", values[m.group(1).lower()])
         if m.group(3):
             parts.reverse()
-        if m.group(2):
-            parts = parts[-int(m.group(2)):] if int(m.group(2)) else parts
+        count = m.group(2).lstrip("0")
+        if count and len(count) < 4:                    # a name has at most 127 parts; more digits mean all
+            parts = parts[-int(count):]
         return ".".join(parts)
 
     out = _MACRO.sub(one, spec)
+    if len(out) > MAX_NAME:                             # RFC 7208 §7.3: drop labels from the left until it fits
+        cut = out[-MAX_NAME:]
+        out = cut if out[-MAX_NAME - 1] == "." else cut.partition(".")[2]
     return None if "%" in _MACRO.sub("", spec) else out
 
 
@@ -88,7 +96,7 @@ class _Walker:
         self.errors: list[str] = []                 # loops and DNS errors (informational)
         self.permerror: str | None = None           # the first reason the whole evaluation is a permerror
         self.ptr = False
-        self.ip4: list[ipaddress.IPv4Network] = []
+        self.ip4: set[tuple[int, int]] = set()       # authorized IPv4 ranges as (first, last) addresses
         self.matched: str | None = None             # a mechanism other than 'all' that matched the test sender
 
     def fail(self, reason: str) -> None:
@@ -169,6 +177,8 @@ class _Walker:
                 if not value or not _domain_ok(value):
                     self.fail(f"{domain}: {term!r} needs a valid domain")
                     continue
+                if self.lookups > MAX_LOOKUPS:
+                    continue
                 self.lookups += 1
                 host = self.target(value, domain)
                 if host is None:
@@ -184,6 +194,8 @@ class _Walker:
                 target, v4, v6 = _CIDR.match(value).groups() if value else ("", None, None)
                 if (v4 and int(v4) > 32) or (v6 and int(v6) > 128) or (target and not _domain_ok(target)):
                     self.fail(f"{domain}: invalid {term!r}")
+                    continue
+                if self.lookups > MAX_LOOKUPS:
                     continue
                 self.lookups += 1
                 host = self.target(target, domain) if target else domain
@@ -203,7 +215,8 @@ class _Walker:
                             self._addresses(mx, int(v4) if v4 else 32, void=False)
             if depth == 0 and name == "include" and value:
                 self.costs[value] = self.lookups - before
-        if redirect and result is None and all_qualifier is None:   # redirect applies only when nothing matched
+        # redirect applies only when nothing matched
+        if redirect and result is None and all_qualifier is None and self.lookups <= MAX_LOOKUPS:
             before = self.lookups
             self.lookups += 1
             self.includes.append(f"redirect={redirect}")
@@ -223,7 +236,7 @@ class _Walker:
         if (name == "ip4") != (net.version == 4) or "/" in value and not value.split("/")[1].isdigit():
             self.fail(f"{domain}: invalid {term!r}")
         elif net.version == 4:
-            self.ip4.append(net)
+            self.ip4.add((int(net.network_address), int(net.broadcast_address)))
             return SENDER_IP in net
         return False
 
@@ -234,11 +247,23 @@ class _Walker:
         if not addrs and void:
             addrs6 = self.query(host, "AAAA") or []
             self.charge(not addrs6)
+        size = 1 << (32 - prefix)
         for a in addrs:
             try:
-                self.ip4.append(ipaddress.ip_network(f"{a}/{prefix}", strict=False))
+                first = int(ipaddress.IPv4Address(a)) & -size
             except ValueError:
-                pass
+                continue
+            self.ip4.add((first, first + size - 1))
+
+
+def _span(ranges: set[tuple[int, int]]) -> int:
+    """How many addresses the (first, last) ranges cover together, overlaps counted once."""
+    total, end = 0, -1
+    for first, last in sorted(ranges):
+        if last > end:
+            total += last - max(first, end + 1) + 1
+            end = last
+    return total
 
 
 def evaluate_spf(domain: str, records: list[str], resolver: Resolver) -> SPFResult | None:
@@ -251,7 +276,9 @@ def evaluate_spf(domain: str, records: list[str], resolver: Resolver) -> SPFResu
     if len(spf) > 1:
         w.errors.insert(0, "more than one SPF record (receivers reject this as permerror)")
         w.permerror = f"{len(spf)} SPF records at {domain}; there must be exactly one"
-    if w.lookups > HARD_LIMIT:
+    if w.lookups > MAX_LOOKUPS:
+        w.permerror = f"more than {MAX_LOOKUPS} DNS lookups, over the limit of {HARD_LIMIT}"
+    elif w.lookups > HARD_LIMIT:
         w.permerror = f"{w.lookups} DNS lookups, over the limit of {HARD_LIMIT}"
     return SPFResult(
         record=spf[0],
@@ -264,5 +291,5 @@ def evaluate_spf(domain: str, records: list[str], resolver: Resolver) -> SPFResu
         costs=w.costs,
         uses_ptr=w.ptr,
         matched=w.matched,
-        ipv4_addresses=sum(n.num_addresses for n in ipaddress.collapse_addresses(w.ip4)),
+        ipv4_addresses=_span(w.ip4),
     )

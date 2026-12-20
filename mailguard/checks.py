@@ -7,6 +7,7 @@ import binascii
 import re
 
 from .model import FAIL, INFO, PASS, WARN, Check, Snapshot
+from .spf import MAX_LOOKUPS
 
 RESULT = {"-": "fail", "~": "softfail", "?": "neutral", "+": "pass"}
 SHARED_SPACE = 1 << 24      # an SPF record authorizing more than a /8 lets whole cloud regions send as you
@@ -56,12 +57,17 @@ def check_spf_lookups(s: Snapshot) -> Check:
     n = s.spf.lookups
     if n > 10:
         return Check("spf-lookups", title, FAIL,
-                     f"needs {n} DNS lookups, over the limit of 10, so evaluation returns permerror and "
-                     f"receivers drop SPF: the record looks fine but does nothing{_costliest(s)}", 25)
+                     f"needs {lookup_count(n)} DNS lookups, over the limit of 10, so evaluation returns permerror "
+                     f"and receivers drop SPF: the record looks fine but does nothing{_costliest(s)}", 25)
     if n >= 8:
         return Check("spf-lookups", title, WARN,
                      f"{n} of 10 DNS lookups, one include from permerror{_costliest(s)}", 8)
     return Check("spf-lookups", title, PASS, f"{n} of 10 DNS lookups")
+
+
+def lookup_count(n: int) -> str:
+    """The walk stops looking up after MAX_LOOKUPS, so a count past it is a lower bound."""
+    return f"more than {MAX_LOOKUPS}" if n > MAX_LOOKUPS else str(n)
 
 
 def check_spf_policy(s: Snapshot) -> Check:
@@ -213,14 +219,14 @@ def _der(b: bytes, i: int) -> tuple[int, int, int]:
     return tag, i, n
 
 
-def _rsa_bits(der: bytes) -> int | None:
+def _rsa_bits(der: bytes, spki: bool = True) -> int | None:
     tag, i, _ = _der(der, 0)
     if tag != 0x30:
         return None
     tag, j, n = _der(der, i)
-    if tag == 0x30:                                    # SubjectPublicKeyInfo: skip the algorithm, open the key
+    if tag == 0x30 and spki:                           # SubjectPublicKeyInfo: skip the algorithm, open the key
         tag, k, m = _der(der, j + n)
-        return _rsa_bits(der[k + 1:k + m]) if tag == 0x03 else None
+        return _rsa_bits(der[k + 1:k + m], spki=False) if tag == 0x03 else None
     if tag == 0x02:                                    # RSAPublicKey: the modulus comes first
         modulus = der[j:j + n].lstrip(b"\x00")
         return (len(modulus) - 1) * 8 + modulus[0].bit_length() if modulus else None

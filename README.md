@@ -167,18 +167,40 @@ mailguard/
 ├── model.py      Snapshot + SPFResult + Check (pure data)
 └── cli.py        argparse, renderer, exit codes
 scripts/crosscheck.py   compare SPF verdicts with pyspf (needs pyspf + dnspython)
-tests/            46 offline tests; the resolver and policy fetch are stubbed, so no network in tests
+tests/            67 offline tests; the resolver and policy fetch are stubbed, so no network in tests
 ```
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
+## Safety and limits
+
+- **Read-only.** DNS queries go to the DoH resolver over HTTPS. The only other connection is the HTTPS GET for the MTA-STS policy.
+- **The resolver is trusted.** mailguard does not validate DNSSEC; it takes the resolver's answer as it comes. Choose the endpoint with `--resolver`.
+- **Bounded work for every domain**, whatever its records say:
+
+  | Limit | Value |
+  |---|---|
+  | one DNS answer | 1 MiB of JSON (a DNS message is at most 64 KiB); a bigger or malformed answer is a DNS error |
+  | SPF lookups followed | 30; past that, terms are still read (so `all` is found) but not looked up, and the count reads "more than 30" |
+  | include / redirect depth | 12 |
+  | macro-expanded name | 253 characters, labels dropped from the left (RFC 7208 §7.3) |
+  | MTA-STS policy | 64 KB, the size RFC 8461 §3.3 suggests; a bigger one counts as not fetchable |
+  | MTA-STS fetch | 10 s for the whole request, connection to last byte; redirects are not followed |
+
+- **A DNS error is not an empty answer.** SERVFAIL, REFUSED and the like are listed under `dns:` instead of being read as "no record", so an `include:` whose lookup fails is no longer reported as permerror.
+- **Record text can't drive your terminal or your zone.** Text from DNS records and the MTA-STS policy is printed with control, bidi and other invisible characters escaped (`\x1b`, `\u202e`). `--fix` writes values in master-file syntax: quotes, backslashes and non-ASCII bytes as `\DDD`, and anything over 255 bytes split into several strings. A record copied from the domain can't close its quotes, open a `(` group or add a line. `--json` escapes everything outside ASCII, as before.
+- **Domain arguments must be host names** (letters, internationalized ones included, digits, `-`, `_` and dots). `example.com/x` or `a@b` is refused with exit code 2 instead of ending up in the MTA-STS URL.
+
 ## Limitations
 
 - SPF is evaluated for one sender, an unauthorized one. That is the case that matters for spoofing, but a per-IP macro service can give your real senders a different result.
 - DKIM can only be *probed*, never enumerated: a domain using a custom selector reads as "not found", not "missing".
 - It reads public DNS and the public MTA-STS policy only. It can't see whether your mail server actually honours what you publish.
+- A DNS failure on one of the domain's own records is listed under `dns:`, but that check still reads as if the record were missing (a SERVFAIL on the domain's TXT shows as "no SPF record").
+- The 30-lookup budget bounds queries, not addresses. The slowest synthetic record measured, 30 `mx:` terms each naming 10 hosts with 4,000 different addresses, took 17 s and 300 MB of memory before any network time; real DNS adds up to 11 queries per lookup.
+- The MTA-STS fetch has its own 10 s limit; `--timeout` applies to DNS queries only.
 
 ## Ethics
 

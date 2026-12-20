@@ -5,6 +5,11 @@ from dataclasses import dataclass, field
 PASS, WARN, FAIL, INFO = "pass", "warn", "fail", "info"
 
 
+def printable(text: str) -> str:
+    """Control, bidi and other invisible characters escaped, so DNS text can't drive the terminal or add lines."""
+    return "".join(ch if ch.isprintable() else ascii(ch)[1:-1] for ch in text)
+
+
 @dataclass
 class SPFResult:
     """A parsed SPF record plus the recursive DNS-lookup count that decides whether it works at all."""

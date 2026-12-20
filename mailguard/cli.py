@@ -12,7 +12,7 @@ from dataclasses import asdict
 from . import __version__
 from . import fix as fixer
 from .grade import GRADES, at_least, grade, score
-from .model import FAIL, INFO, PASS, WARN
+from .model import FAIL, INFO, PASS, WARN, printable
 from .resolver import DEFAULT_ENDPOINT, Resolver
 from .scanner import audit
 
@@ -70,17 +70,17 @@ def render(rep: dict, color: bool, g: dict) -> str:
 
     letter = rep["grade"]
     badge = paint(f" {letter:<2} ", GRADE_COLOR[letter] + ";7")
-    lines = [paint(f" mailguard v{__version__}", "1;36") + f"  {g['arrow']}  {rep['domain']}",
+    lines = [paint(f" mailguard v{__version__}", "1;36") + f"  {g['arrow']}  {printable(rep['domain'])}",
              "", f"   GRADE  {badge}  " + paint(f"{rep['score']}/100", "2"), ""]
     width = max(len(c["title"]) for c in rep["checks"])
     for c in rep["checks"]:
         penalty = paint(f"  -{c['penalty']}", STATUS_COLOR[c["status"]]) if c["penalty"] else ""
-        body = paint(c["detail"], "2" if c["status"] in (PASS, INFO) else "0")
+        body = paint(printable(c["detail"]), "2" if c["status"] in (PASS, INFO) else "0")
         lines.append(f"   {paint(g[c['status']], STATUS_COLOR[c['status']])} {c['title']:<{width}}  {body}{penalty}")
     if rep["errors"]:
         lines.append("")
         for e in rep["errors"]:
-            lines.append("   " + paint(f"{g['info']} dns: {e}", "2"))
+            lines.append("   " + paint(f"{g['info']} dns: {printable(e)}", "2"))
     return "\n".join(lines) + "\n"
 
 
@@ -92,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             reports.append(report(domain, resolver, args.fix))
         except Exception as e:  # noqa: BLE001 — one bad domain should not sink the batch
-            print(f"mailguard: {domain}: {e}", file=sys.stderr)
+            print(printable(f"mailguard: {domain}: {e}"), file=sys.stderr)
             failed = True
 
     if args.json:

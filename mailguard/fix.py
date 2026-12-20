@@ -3,15 +3,28 @@
 from __future__ import annotations
 
 import datetime
+import string
 
-from .checks import dkim_key_bits, mx_matches, parse_dmarc, parse_sts_policy
-from .model import Snapshot
+from .checks import dkim_key_bits, lookup_count, mx_matches, parse_dmarc, parse_sts_policy
+from .model import Snapshot, printable
 
 NEXT_POLICY = {"none": "quarantine", "quarantine": "reject"}
+NAME_CHARS = string.ascii_letters + string.digits + "._-"
+TEXT_CHARS = "".join(ch for ch in map(chr, range(0x20, 0x7f)) if ch not in '"\\')
+
+
+def _zone(data: bytes, keep: str) -> str:
+    """Master-file text: every byte outside `keep` as \\DDD (RFC 1035 §5.1), so a value can't leave its field."""
+    return "".join(chr(b) if chr(b) in keep else f"\\{b:03d}" for b in data)
 
 
 def _txt(name: str, value: str) -> str:
-    return f'{name:<24} IN TXT "{value}"'
+    data = value.encode(errors="backslashreplace")      # a resolver can hand us lone surrogates
+    # a character-string holds at most 255 bytes (RFC 1035 §3.3); receivers join the pieces back together
+    strings = [data[i:i + 255] for i in range(0, len(data), 255)] or [b""]
+    quoted = " ".join(f'"{_zone(s, TEXT_CHARS)}"' for s in strings)
+    owner = name if name == "@" else _zone(name.encode(errors="backslashreplace"), NAME_CHARS)
+    return f"{owner:<24} IN TXT {quoted}"
 
 
 def _dmarc(s: Snapshot, rua: str) -> list[str]:
@@ -48,8 +61,8 @@ def _spf(s: Snapshot) -> list[str]:
     record = s.spf_records[0]
     if spf and spf.lookups > 10:
         top = ", ".join(f"{k} ({v})" for k, v in sorted(spf.costs.items(), key=lambda kv: -kv[1])[:3])
-        out.append(f"; SPF: {spf.lookups} lookups; drop unused includes or replace the costliest with their "
-                   f"ip4:/ip6: ranges: {top}")
+        out.append(f"; SPF: {lookup_count(spf.lookups)} lookups; drop unused includes or replace the costliest "
+                   f"with their ip4:/ip6: ranges: {top}")
     elif spf and spf.permerror:
         out.append(f"; SPF: fix the permerror first: {spf.permerror}")
     drop = None
@@ -120,5 +133,5 @@ def render(s: Snapshot, today: str | None = None) -> str:
     if not lines:
         return f"; {s.domain}: nothing to change\n"
     head = [f"; records for {s.domain} (zone-file syntax, names relative to {s.domain}.)"]
-    return "\n".join(head + lines) + "\n"
+    return "\n".join(printable(line) for line in head + lines) + "\n"
 
