@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import re
 import threading
 import urllib.error
@@ -63,7 +64,7 @@ def _fetch(url: str, timeout: float) -> tuple[str | None, str | None]:
     except urllib.error.HTTPError as e:
         return None, (f"{url} redirects (HTTP {e.code}); senders do not follow redirects" if 300 <= e.code < 400
                       else f"{url} answers HTTP {e.code}")
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, http.client.HTTPException) as e:
         return None, f"{url}: {getattr(e, 'reason', e)}"
     if len(raw) > POLICY_LIMIT:
         return None, f"{url} is over 64 KB, the most RFC 8461 §3.3 suggests senders accept"

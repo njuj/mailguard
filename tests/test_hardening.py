@@ -2,6 +2,7 @@
 
 import base64
 import email.message
+import http.client
 import io
 import pathlib
 import threading
@@ -85,6 +86,11 @@ class ResolverAnswerTest(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertEqual(self.query(body), [])
 
+    def test_unencodable_name_is_a_dns_error(self):
+        with mock.patch("mailguard.resolver.urllib.request.urlopen", lambda req, timeout=None: Answer(b"{}")), \
+                self.assertRaises(DNSError):
+            Resolver().query("mx\ud800.example.net", "A")
+
     def test_servfail_is_not_an_empty_answer(self):
         with self.assertRaisesRegex(DNSError, "SERVFAIL"):
             self.query(b'{"Status":2}')
@@ -158,13 +164,15 @@ class DKIMKeyTest(unittest.TestCase):
 
 
 class PolicyFetchTest(unittest.TestCase):
-    def opener(self, body=b"", wait=None):
+    def opener(self, body=b"", wait=None, error=None):
         class Response(Answer):
             headers = email.message.Message()
         Response.headers["Content-Type"] = "text/plain"
 
         class Opener:
             def open(self, req, timeout=None):
+                if error:
+                    raise error
                 if wait:
                     wait.wait(3)
                 return Response(body)
@@ -176,6 +184,12 @@ class PolicyFetchTest(unittest.TestCase):
             policy, error = scanner.fetch_policy("example.com")
         self.assertIsNone(policy)
         self.assertIn("64 KB", error)
+
+    def test_broken_http_answer_is_reported(self):
+        with self.opener(error=http.client.BadStatusLine("XYZ garbage")):
+            policy, error = scanner.fetch_policy("example.com")
+        self.assertIsNone(policy)
+        self.assertIn("XYZ garbage", error)
 
     def test_timeout_covers_the_whole_fetch(self):
         stall = threading.Event()
@@ -216,6 +230,10 @@ class OutputTest(unittest.TestCase):
                                                           'ruf=mailto:a"b@example.com; fo=1\x1b')))
         self.assertEqual(records["_dmarc"], 'v=DMARC1; p=quarantine; rua=mailto:d@example.com; '
                                             'ruf=mailto:a"b@example.com; fo=1\x1b')
+
+    def test_fix_survives_a_lone_surrogate(self):
+        records = dict(zone_lines(self.fix("v=spf1 ip4:198.51.100.0/24 x\ud800 ~all")))
+        self.assertEqual(records["@"], "v=spf1 ip4:198.51.100.0/24 x\\ud800 -all")
 
     def test_fix_splits_long_text_into_255_byte_strings(self):
         spf = "v=spf1 " + " ".join(f"ip4:198.51.100.{i}" for i in range(40)) + " ~all"

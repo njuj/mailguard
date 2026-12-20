@@ -28,6 +28,9 @@
   one invalid string. Values are now written in master-file syntax (`\DDD` for quotes, backslashes and
   non-ASCII) and split into strings of at most 255 bytes; an external report domain is escaped the same
   way in the owner name.
+- A policy host answering a malformed status line raised `http.client.BadStatusLine` and ended the
+  report; a DNS name the resolver URL can't encode (a lone surrogate in an MX answer) raised
+  `UnicodeEncodeError`. Both are now errors listed with the report.
 - A domain argument such as `example.com@127.0.0.1` became the host part of the MTA-STS URL. Arguments
   must now be host names.
 - Memory: authorized IPv4 space was held as one `ipaddress` object per address. 30 `mx:` terms naming

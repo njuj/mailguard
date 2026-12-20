@@ -167,7 +167,7 @@ mailguard/
 ├── model.py      Snapshot + SPFResult + Check (pure data)
 └── cli.py        argparse, renderer, exit codes
 scripts/crosscheck.py   compare SPF verdicts with pyspf (needs pyspf + dnspython)
-tests/            64 offline tests; the resolver and policy fetch are stubbed, so no network in tests
+tests/            67 offline tests; the resolver and policy fetch are stubbed, so no network in tests
 ```
 
 ```bash

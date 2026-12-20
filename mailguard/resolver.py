@@ -53,9 +53,9 @@ class Resolver:
         key = (name.rstrip(".").lower(), rrtype)
         if key in self._cache:
             return self._cache[key]
-        url = f"{self.endpoint}?{urllib.parse.urlencode({'name': name, 'type': rrtype})}"
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/dns-json"})
         try:
+            url = f"{self.endpoint}?{urllib.parse.urlencode({'name': name, 'type': rrtype})}"
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/dns-json"})
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 body = resp.read(ANSWER_LIMIT + 1)
             if len(body) > ANSWER_LIMIT:

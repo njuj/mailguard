@@ -19,11 +19,11 @@ def _zone(data: bytes, keep: str) -> str:
 
 
 def _txt(name: str, value: str) -> str:
-    data = value.encode()
+    data = value.encode(errors="backslashreplace")      # a resolver can hand us lone surrogates
     # a character-string holds at most 255 bytes (RFC 1035 §3.3); receivers join the pieces back together
     strings = [data[i:i + 255] for i in range(0, len(data), 255)] or [b""]
     quoted = " ".join(f'"{_zone(s, TEXT_CHARS)}"' for s in strings)
-    owner = name if name == "@" else _zone(name.encode(), NAME_CHARS)
+    owner = name if name == "@" else _zone(name.encode(errors="backslashreplace"), NAME_CHARS)
     return f"{owner:<24} IN TXT {quoted}"
 
 
