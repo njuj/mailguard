@@ -14,6 +14,9 @@ DEFAULT_ENDPOINT = "https://dns.google/resolve"
 TYPES = {"A": 1, "AAAA": 28, "TXT": 16, "MX": 15, "CNAME": 5}
 # RFC 1035 response codes we care about.
 NXDOMAIN = 3
+RCODES = {1: "FORMERR", 2: "SERVFAIL", 4: "NOTIMP", 5: "REFUSED"}
+# a DNS message is at most 64 KiB; its JSON form, escapes included, stays well under this
+ANSWER_LIMIT = 1 << 20
 
 
 class DNSError(RuntimeError):
@@ -54,12 +57,21 @@ class Resolver:
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/dns-json"})
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                doc = json.load(resp)
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+                body = resp.read(ANSWER_LIMIT + 1)
+            if len(body) > ANSWER_LIMIT:
+                raise ValueError(f"answer larger than {ANSWER_LIMIT >> 20} MiB")
+            doc = json.loads(body)
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError, RecursionError) as e:
             raise DNSError(f"{name} {rrtype}: {getattr(e, 'reason', e)}") from None
-        if doc.get("Status") == NXDOMAIN:
+        status = doc.get("Status", 0) if isinstance(doc, dict) else None
+        if not isinstance(status, int) or not isinstance(doc.get("Answer", []), list):
+            raise DNSError(f"{name} {rrtype}: malformed answer from {self.endpoint}")
+        if status == NXDOMAIN:
             return self._cache.setdefault(key, [])
-        answers = [a for a in doc.get("Answer", []) if a.get("type") == TYPES[rrtype]]
+        if status != 0:     # SERVFAIL and friends say nothing about whether the record exists
+            raise DNSError(f"{name} {rrtype}: {RCODES.get(status, f'rcode {status}')}")
+        answers = [a for a in doc.get("Answer", [])
+                   if isinstance(a, dict) and a.get("type") == TYPES[rrtype] and isinstance(a.get("data"), str)]
         if rrtype == "TXT":
             out = [unquote_txt(a["data"]) for a in answers]
         elif rrtype == "MX":

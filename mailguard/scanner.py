@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import threading
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -35,18 +37,37 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def fetch_policy(domain: str, timeout: float = 10) -> tuple[str | None, str | None]:
-    """(policy text, error) for https://mta-sts.<domain>/.well-known/mta-sts.txt, fetched like a sender does."""
+    """(policy text, error) for https://mta-sts.<domain>/.well-known/mta-sts.txt, fetched like a sender does.
+
+    `timeout` bounds the whole fetch: the socket timeout alone lets a server that sends one byte at a time
+    hold the scan for as long as it likes.
+    """
     url = f"https://mta-sts.{domain}/.well-known/mta-sts.txt"
+    result = [(None, f"{url}: no complete answer within {timeout:g} s")]
+
+    def run():
+        result[0] = _fetch(url, timeout)
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(timeout)
+    return result[0]
+
+
+def _fetch(url: str, timeout: float) -> tuple[str | None, str | None]:
     opener = urllib.request.build_opener(_NoRedirect)
     try:
         with opener.open(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}), timeout=timeout) as resp:
-            body = resp.read(POLICY_LIMIT).decode("utf-8", "replace")
+            raw = resp.read(POLICY_LIMIT + 1)
             ctype = resp.headers.get_content_type()
     except urllib.error.HTTPError as e:
         return None, (f"{url} redirects (HTTP {e.code}); senders do not follow redirects" if 300 <= e.code < 400
                       else f"{url} answers HTTP {e.code}")
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         return None, f"{url}: {getattr(e, 'reason', e)}"
+    if len(raw) > POLICY_LIMIT:
+        return None, f"{url} is over 64 KB, the most RFC 8461 §3.3 suggests senders accept"
+    body = raw.decode("utf-8", "replace")
     if ctype != "text/plain":
         return body, f"policy served as {ctype}, RFC 8461 requires text/plain"
     return body, None
@@ -54,6 +75,8 @@ def fetch_policy(domain: str, timeout: float = 10) -> tuple[str | None, str | No
 
 def gather(domain: str, resolver: Resolver, fetch=None) -> Snapshot:
     domain = domain.strip().rstrip(".").lower()
+    if not re.fullmatch(r"[\w-]+(\.[\w-]+)*", domain):     # it ends up in DNS names and the MTA-STS URL
+        raise ValueError(f"not a domain name: {domain!r}")
     snap = Snapshot(domain=domain)
 
     def safe(name: str, rrtype: str) -> list[str]:
