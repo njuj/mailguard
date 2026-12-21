@@ -19,15 +19,15 @@ $ mailguard github.com
 
    GRADE   C    79/100
 
-   ✔ SPF record       one SPF record present
-   ⚠ SPF DNS lookups  10 of 10 DNS lookups, one include from permerror; costliest: _spf.salesforce.com 2, sendgrid.net 2  -8
-   ⚠ SPF policy       ~all (softfail)  -5
-   ✔ SPF evaluation   no permerror; authorizes 932,933 IPv4 addresses
-   ✔ DMARC record     DMARC record present
-   ⚠ DMARC policy     quarantine (spoofed mail goes to spam, not rejected)  -5
-   ✔ DMARC reporting  aggregate reports (rua) configured
-   ⚠ DKIM             1024-bit RSA key at selector1, k1, the minimum allowed; rotate to 2048 (6 live keys)  -3
-   · MTA-STS          no MTA-STS record; inbound mail can be downgraded to cleartext
+   pass SPF record       one SPF record present
+   warn SPF DNS lookups  10 of 10 DNS lookups, one include from permerror; costliest: _spf.salesforce.com 2, sendgrid.net 2  -8
+   warn SPF policy       ~all (softfail)  -5
+   pass SPF evaluation   no permerror; authorizes 932,933 IPv4 addresses
+   pass DMARC record     DMARC record present
+   warn DMARC policy     quarantine (spoofed mail goes to spam, not rejected)  -5
+   pass DMARC reporting  aggregate reports (rua) configured
+   warn DKIM             1024-bit RSA key at selector1, k1, the minimum allowed; rotate to 2048 (6 live keys)  -3
+   info MTA-STS          no MTA-STS record; inbound mail can be downgraded to cleartext
 ```
 
 This is real output against live DNS. GitHub sits at **exactly 10 of 10 SPF lookups**: one more `include:` and every receiver would stop honouring its SPF. The output also says which includes to trim first.
