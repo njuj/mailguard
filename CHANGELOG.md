@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+### Output
+- Text output: each check line starts with its status word (`pass`, `warn`, `fail`, `info`) instead of a
+  symbol, and DNS errors start with `info`. JSON output is unchanged.
+
 ## 0.3.0
 
 ### Security

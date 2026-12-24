@@ -18,8 +18,8 @@ from .scanner import audit
 
 STATUS_COLOR = {PASS: "32", WARN: "33", FAIL: "31", INFO: "2"}
 GRADE_COLOR = {"A+": "1;32", "A": "1;32", "B": "1;36", "C": "1;33", "D": "1;31", "F": "1;31"}
-UNICODE = {PASS: "✔", WARN: "⚠", FAIL: "✖", INFO: "·", "arrow": "→", "sep": "·"}
-ASCII = {PASS: "+", WARN: "!", FAIL: "x", INFO: "-", "arrow": "->", "sep": "|"}
+UNICODE = {"arrow": "→"}
+ASCII = {"arrow": "->"}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -76,11 +76,11 @@ def render(rep: dict, color: bool, g: dict) -> str:
     for c in rep["checks"]:
         penalty = paint(f"  -{c['penalty']}", STATUS_COLOR[c["status"]]) if c["penalty"] else ""
         body = paint(printable(c["detail"]), "2" if c["status"] in (PASS, INFO) else "0")
-        lines.append(f"   {paint(g[c['status']], STATUS_COLOR[c['status']])} {c['title']:<{width}}  {body}{penalty}")
+        lines.append(f"   {paint(c['status'], STATUS_COLOR[c['status']])} {c['title']:<{width}}  {body}{penalty}")
     if rep["errors"]:
         lines.append("")
         for e in rep["errors"]:
-            lines.append("   " + paint(f"{g['info']} dns: {printable(e)}", "2"))
+            lines.append("   " + paint(f"{INFO} dns: {printable(e)}", "2"))
     return "\n".join(lines) + "\n"
 
 
